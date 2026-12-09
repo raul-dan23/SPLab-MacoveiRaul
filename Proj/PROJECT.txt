@@ -1,0 +1,85 @@
+HOME RENOVATION PLANNER – proiect individual
+=============================================
+
+1. IDEEA
+--------
+O aplicatie pentru planificarea renovarilor unei locuinte. Utilizatorul defineste o
+renovare, o imparte in camere, fiecare camera in task-uri, iar fiecare task contine
+"items": notite, poze, cheltuieli si durate. Aplicatia permite adaugarea de date (add),
+vizualizarea intregului arbore (view) si calculul unor sinteze (summary): cost total,
+ore totale, progres si alerta de buget.
+
+2. STRUCTURA ARBORELUI
+----------------------
+Renovation  (name, budgetLimit)
+ └─ Room    (name, areaSqm)
+     └─ Task    (title, status TODO/IN_PROGRESS/DONE, priority)
+         └─ Item (4 tipuri)
+             ├─ NOTE      text + stil PLAIN / UPPER / BULLET
+             ├─ PHOTO     url
+             ├─ EXPENSE   cost in RON
+             └─ DURATION  minute
+
+3. FUNCTIONALITATI
+------------------
+ADD
+  - POST pentru fiecare nivel (renovare, camera, task, item)
+  - DELETE pentru renovare, camera, task, item
+  - PUT pentru renovare si pentru statusul unui task
+VIEW
+  - arborele complet al unei renovari (/tree), randare text (/render), cuprins (/toc)
+SUMMARY
+  - cost total, ore totale si progres (% task-uri DONE) pe task / camera / proiect
+  - alerta daca costul depaseste bugetul (budgetLimit)
+  - top 3 task-uri dupa cost
+
+4. ENDPOINT-URI
+---------------
+GET    /api/renovations                    lista renovarilor
+POST   /api/renovations                    creeaza o renovare
+GET    /api/renovations/{id}               detalii renovare
+PUT    /api/renovations/{id}               modifica renovarea
+DELETE /api/renovations/{id}               sterge renovarea (cu tot cu continut)
+GET    /api/renovations/{id}/tree          arborele complet
+GET    /api/renovations/{id}/summary       sumar (cost, ore, progres, alerta, top 3)
+GET    /api/renovations/{id}/toc           cuprins
+GET    /api/renovations/{id}/render        randare text
+POST   /api/renovations/{id}/rooms         adauga o camera
+POST   /api/rooms/{id}/tasks               adauga un task
+PUT    /api/tasks/{id}/status              schimba statusul unui task
+POST   /api/tasks/{id}/items               adauga un item (NOTE/PHOTO/EXPENSE/DURATION)
+DELETE /api/rooms/{id}, /api/tasks/{id}, /api/items/{id}
+Erori: 404 la NoSuchElementException, 400 la validare (@RestControllerAdvice).
+
+5. TEHNOLOGII
+-------------
+Java 17, Spring Boot (Web MVC, Data JPA, Validation), H2 in mod fisier, Maven,
+JUnit 5, interfata web simpla (static/index.html, HTML + JavaScript).
+
+6. PLAN DE BRANCH-URI
+---------------------
+feature/project-setup          setup Maven + documentatie
+feature/composite-model        Composite + Proxy + interfata Visitor
+feature/note-strategy          Strategy pentru Note
+feature/visitors               Render/Summary/Toc/TreeDto visitors + teste
+feature/persistence-adapter    entitati JPA, repository-uri, Adapter, TreeBuilder
+feature/service-api            service, controllere REST, validare, exceptii
+feature/command                Command + CommandInvoker pentru Renovation
+feature/request-filter         RequestLoggingFilter
+feature/web-ui                 pagina static/index.html
+feature/tests-and-docs         teste finale, PATTERNS.md, README
+
+7. PATTERN-URI (pachet com.example.reno)
+----------------------------------------
+Composite   model/Element, Section (compozit), Renovation/Room/Task; frunze Note, Photo,
+            PhotoProxy, Expense, Duration (UnsupportedOperationException la add/remove/get;
+            un element nu poate avea doi parinti -> IllegalStateException)
+Strategy    NoteStrategy: PlainNote, UpperNote, BulletNote; Note.render() delega strategiei
+Proxy       PhotoProxy tine doar url-ul; creeaza Photo (sleep 500 ms in constructor) la render(), cu cache
+Visitor     Visitor cu 8 metode visit(); RenderVisitor, SummaryVisitor, TocVisitor, TreeDtoVisitor
+Chain of R. filter/RequestLoggingFilter (OncePerRequestFilter)
+Command     Command<T>, CommandContext, CommandInvoker, 5 comenzi pentru Renovation
+Adapter +   CrudRepository<T,ID> (Target), JpaRepositoryAdapter + un *RepositoryAdapter per
+Repository  entitate (Adapter), *JpaRepository extends JpaRepository (Adaptee)
+DI          injectare prin constructor
+Separare    entity/ (JPA) separat de model/ (Composite); TreeBuilder construieste Composite-ul din entitati
