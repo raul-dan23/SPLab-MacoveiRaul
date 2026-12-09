@@ -1,0 +1,8 @@
+package com.example.reno.model;
+
+public class PlainNote implements NoteStrategy {
+    @Override
+    public String render(String text) {
+        return text;
+    }
+}
