@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+  <meta charset="utf-8">
+  <title>Home Renovation Planner</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 920px; margin: 20px auto; padding: 0 12px; color: #222; }
+    h1 { font-size: 1.5rem; }
+    button { cursor: pointer; margin-left: 4px; }
+    .error { background: #fde8e8; color: #9b1c1c; padding: 8px 12px; border-radius: 6px; margin: 8px 0; }
+    .alert { color: #9b1c1c; font-weight: bold; }
+    .ok { color: #166534; }
+    ul { padding-left: 18px; }
+    li { margin: 4px 0; }
+    details { margin: 4px 0 4px 14px; }
+    summary { cursor: pointer; padding: 2px 0; }
+    .item { margin-left: 28px; }
+    .muted { color: #666; font-size: .9em; }
+    .box { background: #f6f7f9; border-radius: 8px; padding: 10px 14px; margin: 10px 0; }
+    .actions { margin: 2px 0 4px 0; }
+  </style>
+</head>
+<body>
+  <h1>Home Renovation Planner</h1>
+  <div id="error" class="error" hidden></div>
+
+  <section>
+    <h2>Renovări <button id="newReno">+ Renovare</button></h2>
+    <ul id="list"></ul>
+  </section>
+
+  <section id="detail" hidden>
+    <h2 id="detailTitle"></h2>
+    <div id="summary" class="box"></div>
+    <div id="tree"></div>
+  </section>
+
+<script>
+const API = '/api';
+let currentId = null;
+
+async function call(method, url, body) {
+  const res = await fetch(API + url, {
+    method,
+    headers: body ? { 'Content-Type': 'application/json' } : {},
+    body: body ? JSON.stringify(body) : undefined
+  });
+  if (!res.ok) {
+    let msg = 'HTTP ' + res.status;
+    try {
+      const e = await res.json();
+      msg = e.message + (e.details && e.details.length ? ' (' + e.details.join('; ') + ')' : '');
+    } catch (_) { /* raspuns fara JSON */ }
+    throw new Error(msg);
+  }
+  return res.status === 204 ? null : res.json();
+}
+
+async function run(fn) {
+  const box = document.getElementById('error');
+  box.hidden = true;
+  try { await fn(); } catch (e) { box.textContent = e.message; box.hidden = false; }
+}
+
+function el(tag, text, cls) {
+  const n = document.createElement(tag);
+  if (text !== undefined && text !== null) n.textContent = text;   // textContent: fara injectare HTML
+  if (cls) n.className = cls;
+  return n;
+}
+
+function button(label, onclick) {
+  const b = el('button', label);
+  b.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); run(onclick); });
+  return b;
+}
+
+// ---------- lista de renovari ----------
+async function loadList() {
+  const list = document.getElementById('list');
+  list.replaceChildren();
+  const renovations = await call('GET', '/renovations');
+  if (renovations.length === 0) list.append(el('li', 'Nicio renovare. Creeaza una.', 'muted'));
+  for (const r of renovations) {
+    const li = el('li', r.name + ' — buget ' + r.budgetLimit + ' RON');
+    li.append(button('Deschide', () => openRenovation(r.id)));
+    li.append(button('Editeaza', async () => {
+      const name = prompt('Nume renovare:', r.name);
+      if (name === null) return;
+      const budget = prompt('Buget (RON):', r.budgetLimit);
+      if (budget === null) return;
+      await call('PUT', '/renovations/' + r.id, { name, budgetLimit: Number(budget) });
+      await refresh();
+    }));
+    li.append(button('Sterge', async () => {
+      if (!confirm('Stergi renovarea "' + r.name + '" cu tot continutul?')) return;
+      await call('DELETE', '/renovations/' + r.id);
+      if (currentId === r.id) { currentId = null; document.getElementById('detail').hidden = true; }
+      await refresh();
+    }));
+    list.append(li);
+  }
+}
+
+document.getElementById('newReno').addEventListener('click', () => run(async () => {
+  const name = prompt('Nume renovare:');
+  if (!name) return;
+  const budget = prompt('Buget (RON):', '10000');
+  if (budget === null) return;
+  const created = await call('POST', '/renovations', { name, budgetLimit: Number(budget) });
+  await loadList();
+  await openRenovation(created.id);
+}));
+
+// ---------- detaliu: sumar + arbore ----------
+async function openRenovation(id) {
+  currentId = id;
+  const [tree, summary] = await Promise.all([call('GET', '/renovations/' + id + '/tree'), call('GET', '/renovations/' + id + '/summary')]);
+  document.getElementById('detail').hidden = false;
+  document.getElementById('detailTitle').textContent = tree.name;
+  renderSummary(summary);
+  const holder = document.getElementById('tree');
+  holder.replaceChildren(renderNode(tree));
+}
+
+async function refresh() {
+  await loadList();
+  if (currentId !== null) await openRenovation(currentId);
+}
+
+function renderSummary(s) {
+  const box = document.getElementById('summary');
+  box.replaceChildren();
+  box.append(el('div', 'Cost total: ' + s.totalCost + ' RON din buget ' + s.budgetLimit + ' RON'));
+  box.append(el('div', 'Ore totale: ' + s.totalHours + ' h'));
+  box.append(el('div', 'Progres: ' + s.progressPercent + '% task-uri DONE'));
+  box.append(s.alert ? el('div', '⚠ ' + s.alert, 'alert') : el('div', 'Buget respectat', 'ok'));
+  if (s.topTasksByCost.length) {
+    box.append(el('div', 'Top task-uri dupa cost:'));
+    const ul = el('ul');
+    for (const t of s.topTasksByCost) ul.append(el('li', t.title + ' — ' + t.cost + ' RON'));
+    box.append(ul);
+  }
+}
+
+function describe(n) {
+  const a = n.attributes || {};
+  switch (n.type) {
+    case 'RENOVATION': return 'Renovare: ' + n.name + ' (buget ' + a.budgetLimit + ' RON)';
+    case 'ROOM': return 'Camera: ' + n.name + ' (' + a.areaSqm + ' mp)';
+    case 'TASK': return 'Task: ' + n.name + ' [' + a.status + ', ' + a.priority + ']';
+    case 'NOTE': return 'Notita (' + a.style + '): ' + a.text;
+    case 'PHOTO': return 'Poza: ' + a.url;
+    case 'EXPENSE': return 'Cheltuiala: ' + a.cost + ' RON';
+    case 'DURATION': return 'Durata: ' + a.minutes + ' min';
+    default: return n.type;
+  }
+}
+
+function renderNode(n) {
+  const isItem = ['NOTE', 'PHOTO', 'EXPENSE', 'DURATION'].includes(n.type);
+  if (isItem) {
+    const row = el('div', describe(n), 'item');
+    row.append(button('✕', async () => { await call('DELETE', '/items/' + n.id); await refresh(); }));
+    return row;
+  }
+  const d = el('details');
+  d.open = true;
+  d.append(el('summary', describe(n)));
+  const actions = el('div', null, 'actions');
+  if (n.type === 'RENOVATION') {
+    actions.append(button('+ Camera', async () => {
+      const name = prompt('Nume camera:'); if (!name) return;
+      const area = prompt('Suprafata (mp):', '10'); if (area === null) return;
+      await call('POST', '/renovations/' + n.id + '/rooms', { name, areaSqm: Number(area) });
+      await refresh();
+    }));
+  } else if (n.type === 'ROOM') {
+    actions.append(button('+ Task', async () => {
+      const title = prompt('Titlu task:'); if (!title) return;
+      const priority = (prompt('Prioritate (LOW, MEDIUM, HIGH):', 'MEDIUM') || 'MEDIUM').toUpperCase();
+      await call('POST', '/rooms/' + n.id + '/tasks', { title, priority });
+      await refresh();
+    }));
+    actions.append(button('Sterge camera', async () => { await call('DELETE', '/rooms/' + n.id); await refresh(); }));
+  } else if (n.type === 'TASK') {
+    actions.append(button('+ Item', async () => {
+      const type = (prompt('Tip item (NOTE, PHOTO, EXPENSE, DURATION):') || '').toUpperCase();
+      let body;
+      if (type === 'NOTE') {
+        const text = prompt('Text:'); if (!text) return;
+        const style = (prompt('Stil (PLAIN, UPPER, BULLET):', 'PLAIN') || 'PLAIN').toUpperCase();
+        body = { type, text, style };
+      } else if (type === 'PHOTO') {
+        const url = prompt('URL poza:'); if (!url) return;
+        body = { type, url };
+      } else if (type === 'EXPENSE') {
+        const cost = prompt('Cost (RON):'); if (cost === null) return;
+        body = { type, cost: Number(cost) };
+      } else if (type === 'DURATION') {
+        const minutes = prompt('Minute:'); if (minutes === null) return;
+        body = { type, minutes: Number(minutes) };
+      } else { return; }
+      await call('POST', '/tasks/' + n.id + '/items', body);
+      await refresh();
+    }));
+    actions.append(button('Schimba status', async () => {
+      const status = (prompt('Status (TODO, IN_PROGRESS, DONE):') || '').toUpperCase(); if (!status) return;
+      await call('PUT', '/tasks/' + n.id + '/status', { status });
+      await refresh();
+    }));
+    actions.append(button('Sterge task', async () => { await call('DELETE', '/tasks/' + n.id); await refresh(); }));
+  }
+  d.append(actions);
+  for (const c of n.children) d.append(renderNode(c));
+  return d;
+}
+
+run(loadList);
+</script>
+</body>
+</html>
